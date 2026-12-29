@@ -25,11 +25,14 @@ set -u
 printf '[batch] Starting Abora OS installation (DRY RUN: no disk is touched)\n'
 sed 's/^\(user_password_hash\|root_password_hash\)=.*/\1=<hidden>/' "$1"
 step() { printf '  ████░░░░  %3d%%  %s\n' "$1" "$2"; sleep "${3:-1}"; }
+doing() { printf '  ·  %s…\n' "$1"; }
+done_() { printf '  ✓  %s\n' "$1"; }
 step 5 Starting
-step 20 "Disk ready"
-step 32 "Target mounted"
-step 45 "Configuration written"
-step 55 "Configuration validated"
+doing "Running final safety checks"; doing "Preparing target disk"
+step 20 "Disk ready"; done_ "Disk partitioned"; doing "Mounting target system"
+step 32 "Target mounted"; done_ "Mounted"; doing "Generating NixOS configuration"
+step 45 "Configuration written"; done_ "Configuration written"; doing "Validating generated configuration"
+step 55 "Configuration validated"; done_ "Configuration validated"; doing "Installing the system"
 for i in 1 2 3 4 5; do printf "building '/nix/store/%s-pretend-%s.drv'...\n" "$i$i$i" "$i"; sleep 0.5; done
 if [[ "${ABORA_SETUP_DRY_RUN:-}" == fail ]]; then
   printf "error: builder for '/nix/store/555-pretend-5.drv' failed with exit code 1\n"
@@ -37,6 +40,7 @@ if [[ "${ABORA_SETUP_DRY_RUN:-}" == fail ]]; then
   exit 1
 fi
 step 70 "Building system" 2
+done_ "System installed"
 step 90 "System installed"
 step 100 Complete 0
 printf 'done!\n'

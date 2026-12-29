@@ -1006,12 +1006,34 @@ fn start_install(setup: &Shared) {
         }
     };
 
+    // Top to bottom: the bar, the step running now, the steps done so far,
+    // and the engine's full output, closed unless you open Details.
     let bar = gtk::ProgressBar::builder()
         .show_text(true)
         .text("Starting")
-        .margin_start(24)
-        .margin_end(24)
         .build();
+    let spinner = gtk::Spinner::builder().spinning(true).build();
+    let now = gtk::Label::builder()
+        .label("Starting")
+        .xalign(0.0)
+        .wrap(true)
+        .hexpand(true)
+        .build();
+    let now_row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    now_row.append(&spinner);
+    now_row.append(&now);
+
+    let steps = gtk::ListBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .css_classes(["boxed-list"])
+        .valign(gtk::Align::Start)
+        .build();
+    let steps_scroller = gtk::ScrolledWindow::builder()
+        .child(&steps)
+        .vexpand(true)
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .build();
+
     let output = gtk::TextView::builder()
         .editable(false)
         .cursor_visible(false)
@@ -1022,33 +1044,41 @@ fn start_install(setup: &Shared) {
         .top_margin(8)
         .bottom_margin(8)
         .build();
-    let scroller = gtk::ScrolledWindow::builder()
+    let output_scroller = gtk::ScrolledWindow::builder()
         .child(&output)
-        .vexpand(true)
-        .margin_start(24)
-        .margin_end(24)
-        .margin_bottom(24)
+        .min_content_height(220)
         .build();
-    scroller.add_css_class("card");
+    output_scroller.add_css_class("card");
+    let details = gtk::Expander::builder()
+        .label("Details")
+        .child(&output_scroller)
+        .build();
+
     let column = gtk::Box::new(gtk::Orientation::Vertical, 18);
     column.set_margin_top(24);
+    column.set_margin_bottom(24);
+    column.set_margin_start(24);
+    column.set_margin_end(24);
     let heading = gtk::Label::builder()
         .label("Installing Abora OS")
         .css_classes(["title-1"])
         .build();
     let note = gtk::Label::builder()
-        .label("This takes a while. Keep the computer plugged in; you can watch the details below.")
+        .label("This takes a while. Keep the computer plugged in.")
         .css_classes(["dim-label"])
         .wrap(true)
         .build();
     column.append(&heading);
     column.append(&note);
     column.append(&bar);
-    column.append(&scroller);
+    column.append(&now_row);
+    column.append(&steps_scroller);
+    column.append(&details);
+    let clamp = adw::Clamp::builder().maximum_size(720).child(&column).build();
 
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&header(setup));
-    toolbar.set_content(Some(&column));
+    toolbar.set_content(Some(&clamp));
     let installing = adw::NavigationPage::builder()
         .title("Installing")
         .tag("installing")
@@ -1064,21 +1094,36 @@ fn start_install(setup: &Shared) {
         match events.try_recv() {
             Ok(Event::Line(line)) => {
                 let plain = progress::plain(&line);
-                if let Some((percent, stage)) = progress::parse(&line) {
-                    bar.set_fraction(f64::from(percent) / 100.0);
-                    bar.set_text(Some(&format!("{percent}%  {stage}")));
+                match progress::classify(&line) {
+                    progress::Line::Progress(percent, stage) => {
+                        bar.set_fraction(f64::from(percent) / 100.0);
+                        bar.set_text(Some(&format!("{percent}%  {stage}")));
+                    }
+                    progress::Line::Step(step) => now.set_label(&step),
+                    progress::Line::Done(text) => add_step(&steps, "object-select-symbolic", &text),
+                    progress::Line::Warning(text) => {
+                        add_step(&steps, "dialog-warning-symbolic", &text)
+                    }
+                    progress::Line::Error(text) => add_step(&steps, "dialog-error-symbolic", &text),
+                    progress::Line::Other => {}
                 }
-                let mut end = buffer.end_iter();
-                buffer.insert(&mut end, &format!("{plain}\n"));
-                let mark = buffer.create_mark(None, &buffer.end_iter(), false);
-                output.scroll_mark_onscreen(&mark);
-                buffer.delete_mark(&mark);
+                // The details get every line except the progress bars.
+                if progress::parse(&line).is_none() {
+                    let mut end = buffer.end_iter();
+                    buffer.insert(&mut end, &format!("{plain}\n"));
+                    if details.is_expanded() {
+                        let mark = buffer.create_mark(None, &buffer.end_iter(), false);
+                        output.scroll_mark_onscreen(&mark);
+                        buffer.delete_mark(&mark);
+                    }
+                }
                 last_lines.push(plain);
                 if last_lines.len() > 40 {
                     last_lines.remove(0);
                 }
             }
             Ok(Event::Finished(code)) => {
+                spinner.set_spinning(false);
                 let next = if code == 0 {
                     done(&setup)
                 } else {
@@ -1089,11 +1134,26 @@ fn start_install(setup: &Shared) {
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => return glib::ControlFlow::Continue,
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                spinner.set_spinning(false);
                 setup.nav.push(&failed(&setup, 1, &last_lines.join("\n")));
                 return glib::ControlFlow::Break;
             }
         }
     });
+}
+
+/// One finished step (or warning, or error) on the progress page, newest
+/// last, and scrolled into view.
+fn add_step(steps: &gtk::ListBox, icon: &str, text: &str) {
+    let row = adw::ActionRow::builder().title(glib::markup_escape_text(text)).build();
+    row.add_prefix(&gtk::Image::from_icon_name(icon));
+    steps.append(&row);
+    if let Some(scroller) = steps.ancestor(gtk::ScrolledWindow::static_type()) {
+        if let Ok(scroller) = scroller.downcast::<gtk::ScrolledWindow>() {
+            let adjustment = scroller.vadjustment();
+            glib::idle_add_local_once(move || adjustment.set_value(adjustment.upper()));
+        }
+    }
 }
 
 fn done(setup: &Shared) -> adw::NavigationPage {

@@ -46,7 +46,8 @@ pub fn parse(line: &str) -> Option<(u32, String)> {
     let lead = before[..before.len() - digits.len()].trim();
     if !lead
         .chars()
-        .all(|c| c == '█' || c == '░' || c == '|' || c == '[' || c == ']' || c == ' ')
+        // U+FFFD: older engines drew the bar with `tr`, which broke the characters.
+        .all(|c| matches!(c, '█' | '░' | '|' | '[' | ']' | ' ' | '\u{FFFD}'))
     {
         return None;
     }
@@ -56,6 +57,48 @@ pub fn parse(line: &str) -> Option<(u32, String)> {
     }
     let label = text[percent_at + 1..].trim().to_string();
     Some((percent, label))
+}
+
+/// What one line of the engine's output means for the progress page.
+#[derive(Debug, PartialEq)]
+pub enum Line {
+    /// A progress bar: the percentage and the stage name.
+    Progress(u32, String),
+    /// `✓  Disk partitioned`: a step that finished.
+    Done(String),
+    /// `·  Preparing target disk…`: the step running now.
+    Step(String),
+    /// `⚠  ...`
+    Warning(String),
+    /// `✗  ...`
+    Error(String),
+    /// Anything else (command output, the boxed header): for the details only.
+    Other,
+}
+
+/// Sorts one line of the engine's output into a [`Line`].
+pub fn classify(line: &str) -> Line {
+    if let Some((percent, stage)) = parse(line) {
+        return Line::Progress(percent, stage);
+    }
+    let text = plain(line);
+    let text = text.trim();
+    let mut chars = text.chars();
+    let marker = chars.next();
+    let rest = chars.as_str().trim().to_string();
+    if rest.is_empty() {
+        return Line::Other;
+    }
+    match marker {
+        Some('✓') => Line::Done(rest),
+        Some('·') => {
+            let step = rest.trim_end_matches('…').trim_end_matches("...").trim_end();
+            Line::Step(step.to_string())
+        }
+        Some('⚠') => Line::Warning(rest),
+        Some('✗') => Line::Error(rest),
+        _ => Line::Other,
+    }
 }
 
 #[cfg(test)]
@@ -74,5 +117,29 @@ mod tests {
         assert_eq!(parse("copying path '/nix/store/x' 45% done"), None);
         assert_eq!(parse("no percent here"), None);
         assert_eq!(plain("\x1b[2K\rhello\x1b[0m"), "hello");
+        // What tr made of the bar on older engines.
+        assert_eq!(
+            parse("  \u{FFFD}\u{FFFD}\u{FFFD}   32%  Target mounted"),
+            Some((32, "Target mounted".into()))
+        );
+    }
+
+    #[test]
+    fn sorts_lines() {
+        assert_eq!(
+            classify("  \x1b[32m✓\x1b[0m  Disk partitioned"),
+            Line::Done("Disk partitioned".into())
+        );
+        assert_eq!(
+            classify("  ·  Preparing target disk…"),
+            Line::Step("Preparing target disk".into())
+        );
+        assert_eq!(classify("  ⚠  Slow mirror"), Line::Warning("Slow mirror".into()));
+        assert_eq!(classify("  ✗  No disk"), Line::Error("No disk".into()));
+        assert_eq!(classify("  ░░░  5%  Starting"), Line::Progress(5, "Starting".into()));
+        assert_eq!(classify("  │  ABORA OS  ▸  Installing v4.2.5   │"), Line::Other);
+        assert_eq!(classify("[batch] Starting Abora OS installation"), Line::Other);
+        assert_eq!(classify("  ·"), Line::Other);
+        assert_eq!(classify(""), Line::Other);
     }
 }
