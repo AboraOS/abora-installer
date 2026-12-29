@@ -13,13 +13,19 @@ use std::process::Command;
 use abora_installer::answers::{Answers, DiskMode, Gaming, NixosRelease};
 
 fn main_repo() -> Option<PathBuf> {
-    let dir = PathBuf::from(std::env::var("ABORA_OS_DIR").unwrap_or_else(|_| "../Abora-OS".into()));
+    let given = std::env::var("ABORA_OS_DIR").ok();
+    let dir = PathBuf::from(given.clone().unwrap_or_else(|| "../Abora-OS".into()));
     if dir.join("scripts/install/abora-installer.sh").is_file() {
-        Some(dir)
-    } else {
-        eprintln!("skipped: no Abora-OS checkout (set ABORA_OS_DIR)");
-        None
+        return Some(dir);
     }
+    // Named but wrong (as CI names it): fail, so the test can't quietly skip.
+    assert!(
+        given.is_none(),
+        "ABORA_OS_DIR={} has no scripts/install/abora-installer.sh",
+        dir.display()
+    );
+    eprintln!("skipped: no Abora-OS checkout (set ABORA_OS_DIR)");
+    None
 }
 
 fn engine_summary(repo: &PathBuf, answers: &Answers) -> String {
