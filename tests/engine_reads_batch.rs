@@ -29,9 +29,14 @@ fn main_repo() -> Option<PathBuf> {
 }
 
 fn engine_summary(repo: &PathBuf, answers: &Answers) -> String {
-    let dir = std::env::temp_dir().join(format!("abora-batch-test-{}", std::process::id()));
+    // One folder per test: the tests run at the same time in one process.
+    let dir = std::env::temp_dir().join(format!(
+        "abora-batch-test-{}-{}",
+        std::process::id(),
+        answers.username
+    ));
     std::fs::create_dir_all(&dir).unwrap();
-    let batch = dir.join(format!("answers-{}.sh", answers.username));
+    let batch = dir.join("answers.sh");
     std::fs::write(&batch, answers.batch_file().expect("complete answers")).unwrap();
     let script = format!(
         "source <(sed '$d' scripts/install/abora-installer.sh) && source '{}' && _print_summary && printf 'gpu=%s nixos=%s offline=%s\\n' \"$gpu_value\" \"$nixos_release\" \"${{ABORA_ALLOW_OFFLINE_INSTALL:-}}\"",
