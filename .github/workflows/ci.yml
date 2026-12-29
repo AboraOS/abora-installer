@@ -37,14 +37,34 @@ jobs:
           cargo --version
           rustc --version
 
+      # The main repo, for the test where the real install engine reads the
+      # graphical installer's batch file (tests/engine_reads_batch.rs).
+      - name: Checkout Abora-OS
+        uses: actions/checkout@v6
+        with:
+          repository: AboraOS/Abora-OS
+          ref: edge
+          path: abora-os
+          persist-credentials: false
+
+      - name: GTK and libadwaita (for the graphical installer)
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev
+
       - name: Formatting
         run: cargo fmt --check
 
       - name: Clippy
-        run: cargo clippy --all-targets --locked -- -D warnings
+        run: |
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo clippy --all-targets --features gui --locked -- -D warnings
 
       - name: Tests
-        run: cargo test --all-targets --locked
+        env:
+          ABORA_OS_DIR: ${{ github.workspace }}/abora-os
+        run: cargo test --all-targets --features gui --locked
 
       - name: Release build
         run: cargo build --release --locked
@@ -86,3 +106,5 @@ jobs:
           export PATH="$HOME/.nix-profile/bin:$PATH"
           nix build --print-build-logs .#default
           ls -l result/bin
+          nix build --print-build-logs -o gui-result .#abora-installer-gui
+          ls -l gui-result/bin gui-result/share/applications
