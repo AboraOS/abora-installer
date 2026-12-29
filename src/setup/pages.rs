@@ -1158,9 +1158,12 @@ fn add_step(steps: &gtk::ListBox, icon: &str, text: &str) {
 
 fn done(setup: &Shared) -> adw::NavigationPage {
     let status = adw::StatusPage::builder()
-        .icon_name("emblem-ok-symbolic")
+        // Not emblem-ok-symbolic: Adwaita 50 no longer has it.
+        .icon_name("object-select-symbolic")
         .title("Abora OS is installed")
-        .description("Remove the USB stick when the screen goes dark, then the new system starts.")
+        .description(
+            "Restart to start using it. Remove the USB stick when the screen goes dark.",
+        )
         .build();
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&header(setup));
@@ -1169,7 +1172,7 @@ fn done(setup: &Shared) -> adw::NavigationPage {
     buttons.set_halign(gtk::Align::Center);
     buttons.set_margin_bottom(18);
     let stay = gtk::Button::builder()
-        .label("Keep using the live system")
+        .label("Close")
         .css_classes(["pill"])
         .build();
     let restart = gtk::Button::builder()
